@@ -1,4 +1,4 @@
-// Homeo HPW7.2 — server-side prelaunch form processing. No personal data is logged.
+// Homeo HPW7.3 — server-side prelaunch form processing. No personal data is logged.
 const RECIPIENT = 'info@gethomeo.co';
 const SENDER = 'Homeo Website <notifications@gethomeo.co>';
 const ROLES = new Set(['landlord','host','agency','manager']);
@@ -11,7 +11,20 @@ const error = (status, message) => reply(status,{ok:false,message});
 const ready = env => env.FORM_ENABLED === 'true' && env.PRIVACY_APPROVED === 'true'
   && typeof env.PRIVACY_VERSION === 'string' && env.PRIVACY_VERSION.length > 0
   && Boolean(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY && env.RESEND_API_KEY)
-  && Boolean(env.PUBLIC_ORIGIN);
+  && env.PUBLIC_ORIGIN === 'https://gethomeo.co';
+const STAGING = 'https://homeo-prelaunch-staging.imaragardensgrp.workers.dev';
+const qaReady = (req,env) => {
+  if(env.QA_MODE !== 'true' || env.PUBLIC_ORIGIN !== STAGING || new URL(req.url).origin !== STAGING
+    || typeof env.QA_ACCESS_CODE !== 'string' || env.QA_ACCESS_CODE.length < 24
+    || !env.TURNSTILE_SITE_KEY || !env.TURNSTILE_SECRET_KEY || !env.RESEND_API_KEY) return false;
+  const supplied=req.headers.get('x-homeo-qa') || '';
+  if(supplied.length!==env.QA_ACCESS_CODE.length)return false;
+  let diff=0;for(let i=0;i<supplied.length;i++)diff|=supplied.charCodeAt(i)^env.QA_ACCESS_CODE.charCodeAt(i);
+  return diff===0;
+};
+const synthetic = (kind,data) => data.Name==='Homeo QA' && data.Email==='qa@example.invalid'
+  && (kind==='contact' ? data.Message==='Synthetic Homeo staging enquiry.' :
+      data.Role==='manager' && data.City==='QA city' && data.Organisation==='Not supplied');
 const clean = (value,max,min=1) => typeof value === 'string'
   && value.trim().length >= min && value.trim().length <= max
   && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) ? value.trim() : null;
@@ -28,7 +41,8 @@ async function boundedJson(req){
 }
 async function submit(req,env,kind,fetcher){
   if(req.method!=='POST')return error(405,'Method not allowed.');
-  if(!ready(env))return error(503,'Submissions are not yet available.');
+  const qa=qaReady(req,env);
+  if(!ready(env)&&!qa)return error(503,'Submissions are not yet available.');
   if(req.headers.get('origin')!==env.PUBLIC_ORIGIN || new URL(req.url).origin!==env.PUBLIC_ORIGIN)return error(403,'Request not permitted.');
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type')||''))return error(415,'Unsupported request.');
   let d;try{d=await boundedJson(req);}catch{return error(400,'Invalid or oversized submission.');}
@@ -40,15 +54,16 @@ async function submit(req,env,kind,fetcher){
   const data={Name:name,Email:address};
   if(kind==='contact'){const message=clean(d.message,2000);if(!message)return error(400,'Please enter a message of up to 2,000 characters.');data.Message=message;}
   else {const city=single(d.city,120),org=single(d.organisation??'',120,0);if(!ROLES.has(d.role)||!city||org===null)return error(400,'Please select a role and enter your city or area.');Object.assign(data,{Role:d.role,City:city,Organisation:org||'Not supplied'});}
+  if(qa&&!synthetic(kind,data))return error(400,'Staging accepts only the prefilled synthetic test data.');
   let verify;try{
     const response=await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token}),signal:AbortSignal.timeout(10000)});
     if(!response.ok)throw new Error('Verification unavailable');verify=await response.json();
   }catch{return error(503,'Verification unavailable. Please try again.');}
   if(verify.success!==true||verify.action!==kind||verify.hostname!==new URL(env.PUBLIC_ORIGIN).hostname)return error(403,'Verification failed. Please try again.');
   const reference=crypto.randomUUID();
-  const lines=[`Reference: ${reference}`,`Received: ${new Date().toISOString()}`,`Privacy acknowledgement: ${env.PRIVACY_VERSION}`,...Object.entries(data).map(([k,v])=>`${k}: ${v}`)];
+  const lines=[`Reference: ${reference}`,`Received: ${new Date().toISOString()}`,`Privacy acknowledgement: ${qa?'synthetic QA — not public consent':env.PRIVACY_VERSION}`,...Object.entries(data).map(([k,v])=>`${k}: ${v}`)];
   try{
-    const response=await fetcher('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':reference},body:JSON.stringify({from:SENDER,to:[RECIPIENT],reply_to:address,subject:kind==='contact'?'Homeo website — new enquiry':'Homeo website — professional interest',text:lines.join('\n')}),signal:AbortSignal.timeout(10000)});
+    const response=await fetcher('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':reference},body:JSON.stringify({from:SENDER,to:[RECIPIENT],...(qa?{}:{reply_to:address}),subject:qa?('Homeo staging QA — '+kind):(kind==='contact'?'Homeo website — new enquiry':'Homeo website — professional interest'),text:lines.join('\n')}),signal:AbortSignal.timeout(10000)});
     if(!response.ok)throw new Error('Delivery rejected');const result=await response.json();if(typeof result.id!=='string'||!result.id)throw new Error('Missing delivery reference');
   }catch{return error(503,'We could not send your submission. Please try again later.');}
   return reply(202,{ok:true,message:kind==='contact'?'Thank you. Your enquiry has been accepted for delivery.':'Thank you. Your interest has been registered for delivery.',reference});
@@ -57,8 +72,9 @@ export async function handle(req,env,fetcher=fetch){
   const url=new URL(req.url);
   if(url.pathname==='/api/forms/status'){
     if(req.method!=='GET')return error(405,'Method not allowed.');
-    const enabled=ready(env)&&url.origin===env.PUBLIC_ORIGIN;
-    return reply(200,{enabled,siteKey:enabled?env.TURNSTILE_SITE_KEY:null,privacyVersion:enabled?env.PRIVACY_VERSION:null});
+    const qa=qaReady(req,env);
+    const enabled=(ready(env)&&url.origin===env.PUBLIC_ORIGIN)||qa;
+    return reply(200,{enabled,siteKey:enabled?env.TURNSTILE_SITE_KEY:null,privacyVersion:enabled?(qa?'synthetic-qa':env.PRIVACY_VERSION):null,...(qa?{qa:true}:{})});
   }
   if(url.pathname==='/api/forms/contact')return submit(req,env,'contact',fetcher);
   if(url.pathname==='/api/forms/interest')return submit(req,env,'interest',fetcher);

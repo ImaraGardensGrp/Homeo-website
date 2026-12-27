@@ -22,13 +22,23 @@ const qaReady = (req,env) => {
   let diff=0;for(let i=0;i<supplied.length;i++)diff|=supplied.charCodeAt(i)^env.QA_ACCESS_CODE.charCodeAt(i);
   return diff===0;
 };
-const synthetic = (kind,data) => data.Name==='Homeo QA' && data.Email==='qa@example.invalid'
+const synthetic = (kind,data) => data.Name==='Homeo QA' && data.Email==='qa@example.invalid' && data.Phone==='+12025550143'
   && (kind==='contact' ? data.Message==='Synthetic Homeo staging enquiry.' :
       data.Role==='manager' && data.City==='QA city' && data.Organisation==='Not supplied');
 const clean = (value,max,min=1) => typeof value === 'string'
   && value.trim().length >= min && value.trim().length <= max
   && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) ? value.trim() : null;
 const single = (v,max,min=1) => { const s=clean(v,max,min);return s !== null && !/[\r\n]/.test(s) ? s : null; };
+// Permit common national and international formats without assuming every number is Kenyan.
+const phone = v => {
+  if(v===undefined||v==='')return '';
+  if(typeof v!=='string'||v.length>32)return null;
+  const s=v.trim();if(!s)return '';
+  if(!/^\+?[0-9() .-]+$/.test(s))return null;
+  const digits=s.replace(/[^0-9]/g,'');
+  if(digits.length<7||digits.length>15)return null;
+  return (s.startsWith('+')?'+':'')+digits;
+};
 const email = v => {const s=single(v,254);return s && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : null;};
 async function boundedJson(req){
   if(Number(req.headers.get('content-length')) > MAX_BYTES) throw new Error('size');
@@ -47,11 +57,13 @@ async function submit(req,env,kind,fetcher){
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type')||''))return error(415,'Unsupported request.');
   let d;try{d=await boundedJson(req);}catch{return error(400,'Invalid or oversized submission.');}
   if(!d || typeof d!=='object'||Array.isArray(d))return error(400,'Invalid submission.');
-  const permitted=new Set(['name','email','consent','website','token',...(kind==='contact'?['message']:['role','city','organisation'])]);
+  const permitted=new Set(['name','email','phone','consent','website','token',...(kind==='contact'?['message']:['role','city','organisation'])]);
   if(Object.keys(d).some(k=>!permitted.has(k))||d.website!=='')return error(400,'Invalid submission.');
   const name=single(d.name,100), address=email(d.email), token=single(d.token,2048);
   if(!name||!address||!token||d.consent!==true)return error(400,'Please complete the required fields and privacy acknowledgement.');
-  const data={Name:name,Email:address};
+  const number=phone(d.phone);
+  if(number===null||(kind==='interest'&&!number))return error(400,'Please enter a valid phone number.');
+  const data={Name:name,Email:address,Phone:number||'Not supplied'};
   if(kind==='contact'){const message=clean(d.message,2000);if(!message)return error(400,'Please enter a message of up to 2,000 characters.');data.Message=message;}
   else {const city=single(d.city,120),org=single(d.organisation??'',120,0);if(!ROLES.has(d.role)||!city||org===null)return error(400,'Please select a role and enter your city or area.');Object.assign(data,{Role:d.role,City:city,Organisation:org||'Not supplied'});}
   if(qa&&!synthetic(kind,data))return error(400,'Staging accepts only the prefilled synthetic test data.');

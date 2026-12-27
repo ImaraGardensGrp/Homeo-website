@@ -22,3 +22,6 @@ Homeo Residential Services Ltd approved publication at gethomeo.co with submissi
 5. Immediately confirm successful delivery and fail closed on errors.
 
 No GitHub Actions workflow added.
+
+## HPW9 refinement — phone number and professional role
+At the user's request, interest registration now requires a phone number and the existing explicit professional-role selector (landlord/property owner, stays host, agent/agency, property manager). A phone number is optional on general enquiries to avoid unnecessary friction. Server-side validation accepts common national and international formats, normalises the number for the email notification, and rejects missing required or malformed values. The approved privacy notice now identifies phone collection and email/phone contact purposes. Privacy version 2026-12-27.2 applies to the revised forms. Local tests expanded to 17; live managed verification and production acceptance remain outstanding. Public collection remains closed.

@@ -25,7 +25,7 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
           callback:t=>{token=t;button.disabled=busy;},'expired-callback':()=>{token='';button.disabled=true;},'error-callback':()=>{token='';button.disabled=true;setStatus('Verification unavailable. Please reload and try again.');}});
         for(const control of form.querySelectorAll('input,select,textarea'))control.disabled=false;
         if(config.qa){
-          form.elements.name.value='Homeo QA';form.elements.email.value='qa@example.invalid';
+          form.elements.name.value='Homeo QA';form.elements.email.value='qa@example.invalid';form.elements.phone.value='+1 202 555 0143';
           if(form.dataset.homeoForm==='contact')form.elements.message.value='Synthetic Homeo staging enquiry.';
           else{form.elements.role.value='manager';form.elements.city.value='QA city';form.elements.organisation.value='';}
           form.elements.consent.checked=true;setStatus('Private staging QA: synthetic data only. Do not enter any personal information.');

@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {handle} from '../worker.mjs';
+const origin='https://gethomeo.co';
+const env={FORM_ENABLED:'true',PRIVACY_APPROVED:'true',PRIVACY_VERSION:'draft-test',PUBLIC_ORIGIN:origin,TURNSTILE_SITE_KEY:'test-site',TURNSTILE_SECRET_KEY:'test-secret',RESEND_API_KEY:'test-email'};
+const sample={name:'Synthetic tester',email:'qa@example.invalid',message:'Synthetic QA enquiry',consent:true,website:'',token:'mock-token'};
+const submit=(data=sample,override={},kind='contact')=>new Request(origin+'/api/forms/'+kind,{method:'POST',headers:{origin,'content-type':'application/json',...override},body:JSON.stringify(data)});
+const fixture=(kind='contact',verification={},mailStatus=200)=>{
+ const requests=[];return {requests,fetcher:async(url,opts)=>{requests.push({url,opts});if(url.includes('siteverify'))return Response.json({success:true,action:kind,hostname:'gethomeo.co',...verification});return Response.json({id:'synthetic-id'},{status:mailStatus});}};
+};
+test('staging is closed by default and status leaks no keys',async()=>{const r=await handle(new Request(origin+'/api/forms/status'),{});assert.deepEqual(await r.json(),{enabled:false,siteKey:null,privacyVersion:null});const out=await handle(submit(),{});assert.equal(out.status,503);});
+test('privacy approval independently required',async()=>{assert.equal((await handle(submit(),{...env,PRIVACY_APPROVED:'false'})).status,503);});
+test('secret configuration required',async()=>{assert.equal((await handle(submit(),{...env,RESEND_API_KEY:''})).status,503);});
+test('cross-origin and wrong content type rejected',async()=>{assert.equal((await handle(submit(sample,{origin:'https://wrong.invalid'}),env)).status,403);assert.equal((await handle(submit(sample,{'content-type':'text/plain'}),env)).status,415);});
+test('malformed data, honeypot, consent, extra fields, oversized, wrong method',async()=>{for(const d of [{...sample,email:'bad'},{...sample,website:'bot'},{...sample,consent:false},{...sample,to:'elsewhere@example.invalid'},{...sample,message:'x'.repeat(10000)}])assert.equal((await handle(submit(d),env)).status,400);assert.equal((await handle(new Request(origin+'/api/forms/contact'),env)).status,405);});
+test('verification failure, action and hostname mismatch prevent email',async()=>{for(const verification of [{success:false},{action:'interest'},{hostname:'bad.invalid'}]){const x=fixture('contact',verification);assert.equal((await handle(submit(),env,x.fetcher)).status,403);assert.equal(x.requests.length,1);}});
+test('contact accepted only after verification and provider acceptance',async()=>{const x=fixture();const out=await handle(submit(),env,x.fetcher);assert.equal(out.status,202);const body=JSON.parse(x.requests[1].opts.body);assert.deepEqual(body.to,['info@gethomeo.co']);assert.equal(body.reply_to,'qa@example.invalid');assert.match(body.text,/Synthetic QA enquiry/);assert.match(body.text,/draft-test/);});
+test('interest accepted with role and city, optional organisation',async()=>{const x=fixture('interest');const data={name:sample.name,email:sample.email,role:'manager',city:'QA city',organisation:'',consent:true,website:'',token:'mock-token'};assert.equal((await handle(submit(data,{},'interest'),env,x.fetcher)).status,202);assert.equal((await handle(submit({...data,role:'invalid'}, {},'interest'),env,x.fetcher)).status,400);});
+test('provider error is not reported as success',async()=>{const x=fixture('contact',{},503);assert.equal((await handle(submit(),env,x.fetcher)).status,503);});
+test('network failure fails closed',async()=>{assert.equal((await handle(submit(),env,async()=>{throw Error('network');})).status,503);});

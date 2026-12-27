@@ -1,0 +1,68 @@
+// Homeo HPW7.2 — server-side prelaunch form processing. No personal data is logged.
+const RECIPIENT = 'info@gethomeo.co';
+const SENDER = 'Homeo Website <notifications@gethomeo.co>';
+const ROLES = new Set(['landlord','host','agency','manager']);
+const MAX_BYTES = 8192;
+const reply = (status, body) => new Response(JSON.stringify(body), {status,headers:{
+  'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
+  'X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, noarchive'
+}});
+const error = (status, message) => reply(status,{ok:false,message});
+const ready = env => env.FORM_ENABLED === 'true' && env.PRIVACY_APPROVED === 'true'
+  && typeof env.PRIVACY_VERSION === 'string' && env.PRIVACY_VERSION.length > 0
+  && Boolean(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY && env.RESEND_API_KEY)
+  && Boolean(env.PUBLIC_ORIGIN);
+const clean = (value,max,min=1) => typeof value === 'string'
+  && value.trim().length >= min && value.trim().length <= max
+  && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) ? value.trim() : null;
+const single = (v,max,min=1) => { const s=clean(v,max,min);return s !== null && !/[\r\n]/.test(s) ? s : null; };
+const email = v => {const s=single(v,254);return s && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : null;};
+async function boundedJson(req){
+  if(Number(req.headers.get('content-length')) > MAX_BYTES) throw new Error('size');
+  const reader=req.body?.getReader();if(!reader)throw new Error('empty');
+  const chunks=[];let total=0;
+  try {while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>MAX_BYTES){await reader.cancel();throw new Error('size');}chunks.push(value);}}
+  finally {reader.releaseLock();}
+  const payload=new Uint8Array(total);let offset=0;for(const c of chunks){payload.set(c,offset);offset+=c.length;}
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(payload));
+}
+async function submit(req,env,kind,fetcher){
+  if(req.method!=='POST')return error(405,'Method not allowed.');
+  if(!ready(env))return error(503,'Submissions are not yet available.');
+  if(req.headers.get('origin')!==env.PUBLIC_ORIGIN || new URL(req.url).origin!==env.PUBLIC_ORIGIN)return error(403,'Request not permitted.');
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type')||''))return error(415,'Unsupported request.');
+  let d;try{d=await boundedJson(req);}catch{return error(400,'Invalid or oversized submission.');}
+  if(!d || typeof d!=='object'||Array.isArray(d))return error(400,'Invalid submission.');
+  const permitted=new Set(['name','email','consent','website','token',...(kind==='contact'?['message']:['role','city','organisation'])]);
+  if(Object.keys(d).some(k=>!permitted.has(k))||d.website!=='')return error(400,'Invalid submission.');
+  const name=single(d.name,100), address=email(d.email), token=single(d.token,2048);
+  if(!name||!address||!token||d.consent!==true)return error(400,'Please complete the required fields and privacy acknowledgement.');
+  const data={Name:name,Email:address};
+  if(kind==='contact'){const message=clean(d.message,2000);if(!message)return error(400,'Please enter a message of up to 2,000 characters.');data.Message=message;}
+  else {const city=single(d.city,120),org=single(d.organisation??'',120,0);if(!ROLES.has(d.role)||!city||org===null)return error(400,'Please select a role and enter your city or area.');Object.assign(data,{Role:d.role,City:city,Organisation:org||'Not supplied'});}
+  let verify;try{
+    const response=await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token}),signal:AbortSignal.timeout(10000)});
+    if(!response.ok)throw new Error('Verification unavailable');verify=await response.json();
+  }catch{return error(503,'Verification unavailable. Please try again.');}
+  if(verify.success!==true||verify.action!==kind||verify.hostname!==new URL(env.PUBLIC_ORIGIN).hostname)return error(403,'Verification failed. Please try again.');
+  const reference=crypto.randomUUID();
+  const lines=[`Reference: ${reference}`,`Received: ${new Date().toISOString()}`,`Privacy acknowledgement: ${env.PRIVACY_VERSION}`,...Object.entries(data).map(([k,v])=>`${k}: ${v}`)];
+  try{
+    const response=await fetcher('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':reference},body:JSON.stringify({from:SENDER,to:[RECIPIENT],reply_to:address,subject:kind==='contact'?'Homeo website — new enquiry':'Homeo website — professional interest',text:lines.join('\n')}),signal:AbortSignal.timeout(10000)});
+    if(!response.ok)throw new Error('Delivery rejected');const result=await response.json();if(typeof result.id!=='string'||!result.id)throw new Error('Missing delivery reference');
+  }catch{return error(503,'We could not send your submission. Please try again later.');}
+  return reply(202,{ok:true,message:kind==='contact'?'Thank you. Your enquiry has been accepted for delivery.':'Thank you. Your interest has been registered for delivery.',reference});
+}
+export async function handle(req,env,fetcher=fetch){
+  const url=new URL(req.url);
+  if(url.pathname==='/api/forms/status'){
+    if(req.method!=='GET')return error(405,'Method not allowed.');
+    const enabled=ready(env)&&url.origin===env.PUBLIC_ORIGIN;
+    return reply(200,{enabled,siteKey:enabled?env.TURNSTILE_SITE_KEY:null,privacyVersion:enabled?env.PRIVACY_VERSION:null});
+  }
+  if(url.pathname==='/api/forms/contact')return submit(req,env,'contact',fetcher);
+  if(url.pathname==='/api/forms/interest')return submit(req,env,'interest',fetcher);
+  if(url.pathname.startsWith('/api/'))return error(404,'Not found.');
+  return env.ASSETS.fetch(req);
+}
+export default {fetch(req,env){return handle(req,env);}};

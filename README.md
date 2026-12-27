@@ -25,3 +25,8 @@ Approved Homeo concept photography from the Figma design is integrated as locall
 
 https://www.figma.com/design/xvEkBKuOr3g8KoZaCX3w9n
 
+
+## HPW7.2 — operational readiness
+The Worker implements same-origin JSON submission, payload bounds, field validation, explicit consent / acknowledgement, honeypot, server-side Turnstile hostname/action verification, and transactional email to the fixed receiving inbox `info@gethomeo.co`. No form database or automatic marketing messages are created. Email delivery acceptance is not proof of receipt.
+
+Run `node --test tests/forms.test.mjs` and `python3 scripts/check.py` locally. For deployment, keep `FORM_ENABLED=false` and `PRIVACY_APPROVED=false` until the controller identity, retention and privacy notice are approved, dedicated Turnstile website keys and a restricted Resend sending credential are securely configured, and synthetic end-to-end submissions and replay tests pass. Set `PUBLIC_ORIGIN` to the exact deployment origin, provide `PRIVACY_VERSION`, `TURNSTILE_SITE_KEY`, and store `TURNSTILE_SECRET_KEY` and `RESEND_API_KEY` as Worker secrets. Do not use production secrets in test fixtures. Allow only the Turnstile script/frame origin in CSP when enabling the form. No additional GitHub Actions workflows.

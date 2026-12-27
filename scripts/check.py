@@ -46,7 +46,7 @@ for name in PAGES:
         for tag,a in d.inputs:
             if tag in ('input','select','textarea','button') and 'disabled' not in a:
                 errors.append(f'{name}: prelaunch form control must remain disabled ({tag})')
-        if 'type="submit"' in html:errors.append(f'{name}: unexpected active submit')
+        if 'type="submit" disabled' not in html or 'method="post"' not in html or 'data-homeo-form' not in html:errors.append(f'{name}: missing fail-closed submission markup')
 for path in ['assets/site.css','assets/site.js','assets/favicon.svg']:
     if not (ROOT/path).exists():errors.append(f'{path}: missing')
 if (ROOT/'.github/workflows').exists():errors.append('GitHub Actions workflow directory must remain absent unless explicitly approved')

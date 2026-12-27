@@ -17,7 +17,7 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
     finally{busy=false;token='';button.disabled=true;window.turnstile?.reset(widget);}
   });
   const connect=()=>fetch('/api/forms/status',{cache:'no-store',headers:qaCode?{'X-Homeo-QA':qaCode}:{}}).then(r=>r.ok?r.json():null).then(config=>{
-    if(!config?.enabled||!config.siteKey){if(qaCode)setStatus('QA is unavailable. Check the access code and staging configuration.');return;}
+    if(!config?.enabled||!config.siteKey){if(qaCode)setStatus('QA is unavailable. Check the access code and QA configuration.');return;}
     const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
     script.onload=()=>{
       try{
@@ -26,9 +26,9 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
         for(const control of form.querySelectorAll('input,select,textarea'))control.disabled=false;
         if(config.qa){
           form.elements.name.value='Homeo QA';form.elements.email.value='qa@example.invalid';form.elements.phone.value='+1 202 555 0143';
-          if(form.dataset.homeoForm==='contact')form.elements.message.value='Synthetic Homeo staging enquiry.';
+          if(form.dataset.homeoForm==='contact')form.elements.message.value='Synthetic Homeo '+config.qaEnvironment+' enquiry.';
           else{form.elements.role.value='manager';form.elements.city.value='QA city';form.elements.organisation.value='';}
-          form.elements.consent.checked=true;setStatus('Private staging QA: synthetic data only. Do not enter any personal information.');
+          form.elements.consent.checked=true;setStatus('Private '+config.qaEnvironment+' QA: synthetic data only. Do not enter any personal information.');
           if(note)note.hidden=true;
         }else{status.hidden=true;if(note)note.hidden=true;}
       }catch{setStatus('Verification unavailable. Please try again later.');}
@@ -36,9 +36,9 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
     script.onerror=()=>setStatus('Verification unavailable. Please reload and try again.');
     document.head.append(script);
   }).catch(()=>{if(qaCode)setStatus('QA is unavailable.');});
-  if(location.hostname==='homeo-prelaunch-staging.imaragardensgrp.workers.dev'&&location.hash==='#qa'){
+  if(['homeo-prelaunch-staging.imaragardensgrp.workers.dev','gethomeo.co'].includes(location.hostname)&&location.hash==='#qa'){
     const panel=document.createElement('div');panel.className='field';
-    const label=document.createElement('label');label.htmlFor='qa-code';label.textContent='Staging QA access code';
+    const label=document.createElement('label');label.htmlFor='qa-code';label.textContent='Private QA access code';
     const input=document.createElement('input');input.id='qa-code';input.type='password';input.autocomplete='off';
     const unlock=document.createElement('button');unlock.type='button';unlock.className='btn';unlock.textContent='Open synthetic QA';
     panel.append(label,input,unlock);form.before(panel);

@@ -12,3 +12,5 @@ To exercise:
 5. Activate public forms only with explicit release approval and a verified successful delivery/rollback plan.
 
 The release QA code expires after 24 hours, and public forms cannot activate while RELEASE_QA_MODE is true. No GitHub Actions workflow added.
+
+Formal acceptance refinement: use direct private acceptance links rather than manual code entry. A temporary high-entropy test-only fragment is scrubbed from the address bar before third-party scripts load and is transmitted only to the same-origin QA backend as a request header. The fixed synthetic fields are read-only. The production release gate and expiry remain unchanged; the fragment is not a public visitor requirement. Delete the temporary credential and disable release QA when acceptance is complete.

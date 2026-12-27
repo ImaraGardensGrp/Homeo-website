@@ -8,7 +8,7 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
   form.addEventListener('submit',async event=>{
     event.preventDefault(); if(busy||!token||!form.reportValidity())return;
     busy=true;button.disabled=true;
-    const fields=Object.fromEntries(new FormData(form));fields.consent=form.elements.consent.checked;fields.token=token;
+    const fields=Object.fromEntries(new FormData(form));fields.consent=form.elements.consent.checked;fields.token=token;if(qaCode&&form.elements.role)fields.role=form.elements.role.value;
     try{
       const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/json',...(qaCode?{'X-Homeo-QA':qaCode}:{})},body:JSON.stringify(fields)});
       const result=await response.json();setStatus(result.message||'Please try again.');
@@ -17,7 +17,7 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
     finally{busy=false;token='';button.disabled=true;window.turnstile?.reset(widget);}
   });
   const connect=()=>fetch('/api/forms/status',{cache:'no-store',headers:qaCode?{'X-Homeo-QA':qaCode}:{}}).then(r=>r.ok?r.json():null).then(config=>{
-    if(!config?.enabled||!config.siteKey){if(qaCode)setStatus('QA is unavailable. Check the access code and QA configuration.');return;}
+    if(!config?.enabled||!config.siteKey){if(qaCode)setStatus('QA is unavailable. The private acceptance link may be expired.');return;}
     const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
     script.onload=()=>{
       try{
@@ -28,6 +28,8 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
           form.elements.name.value='Homeo QA';form.elements.email.value='qa@example.invalid';form.elements.phone.value='+1 202 555 0143';
           if(form.dataset.homeoForm==='contact')form.elements.message.value='Synthetic Homeo '+config.qaEnvironment+' enquiry.';
           else{form.elements.role.value='manager';form.elements.city.value='QA city';form.elements.organisation.value='';}
+          for(const c of form.querySelectorAll('input[type=tel],input[type=email],input[name=name],input[name=city],input[name=organisation],textarea'))c.readOnly=true;
+          if(form.elements.role)form.elements.role.disabled=true;
           form.elements.consent.checked=true;setStatus('Private '+config.qaEnvironment+' QA: synthetic data only. Do not enter any personal information.');
           if(note)note.hidden=true;
         }else{status.hidden=true;if(note)note.hidden=true;}
@@ -36,12 +38,11 @@ const b=document.querySelector('[data-menu-toggle]'),m=document.querySelector('[
     script.onerror=()=>setStatus('Verification unavailable. Please reload and try again.');
     document.head.append(script);
   }).catch(()=>{if(qaCode)setStatus('QA is unavailable.');});
-  if(['homeo-prelaunch-staging.imaragardensgrp.workers.dev','gethomeo.co'].includes(location.hostname)&&location.hash==='#qa'){
-    const panel=document.createElement('div');panel.className='field';
-    const label=document.createElement('label');label.htmlFor='qa-code';label.textContent='Private QA access code';
-    const input=document.createElement('input');input.id='qa-code';input.type='password';input.autocomplete='off';
-    const unlock=document.createElement('button');unlock.type='button';unlock.className='btn';unlock.textContent='Open synthetic QA';
-    panel.append(label,input,unlock);form.before(panel);
-    unlock.addEventListener('click',()=>{qaCode=input.value;input.value='';panel.remove();history.replaceState(null,'',location.pathname);connect();});
-  }else connect();
+  // A private, expiring QA link carries its test-only credential in the URL fragment.
+  // Fragments do not reach HTTP servers. Scrub it before any verification script is loaded.
+  const privateLink=location.hash.match(/^#qa=([a-f0-9]{48})$/i);
+  if(['homeo-prelaunch-staging.imaragardensgrp.workers.dev','gethomeo.co'].includes(location.hostname)&&privateLink){
+    qaCode=privateLink[1];history.replaceState(null,'',location.pathname+location.search);
+  }
+  connect();
 })();

@@ -19,8 +19,9 @@ This repository contains the standalone, professional-first Homeo pre-launch web
 
 ## Launch gates
 
-Replace temporary image treatments with the accepted, rights-reviewed Figma image assets. Implement secure form processing, a privacy notice, accessible validation, anti-abuse controls and end-to-end checks before enabling submission. Do not treat the design-only forms as functional registrations.
+Approved Homeo concept photography from the Figma design is integrated as locally hosted WebP assets (hero: 1:24; Stay Rent Own: 35:5; About: 35:7). These concept images are illustrative, not photographs of actual Homeo clients or properties. Implement secure form processing, a privacy notice, accessible validation, anti-abuse controls and end-to-end checks before enabling submission. Do not treat the design-only forms as functional registrations.
 
 ## Design source
 
 https://www.figma.com/design/xvEkBKuOr3g8KoZaCX3w9n
+
